@@ -1,40 +1,80 @@
-# DEEP-LEARNING 
-**Road Sign Classification**  
+# Road sign classification
 
-This repository contains a comprehensive project focused on the classification of road signs, a key field in computer vision. The project explores the development of a high-performing deep learning model optimized for identifying and categorizing road signs to support traffic regulation. The model leverages the GTSRB dataset and employs advanced techniques to ensure robustness and accuracy across various conditions.  
+> Archived (2024).
 
-[See Overview](road-sign-classification-overview.pdf)
+Traffic sign classifier on [GTSRB](https://www.kaggle.com/datasets/meowmeowmeowmeowmeow/gtsrb-german-traffic-sign)
+(43 classes, images resized to 64×64). Four architectures compared on the same split, the two best tuned with
+Optuna, then tested on degraded images to see what survives outside clean data.
 
-## Project Background
+## Architectures
 
-### Motivation  
-Automatic recognition of road signs is essential for autonomous driving systems and driver assistance technologies (ADAS), helping vehicles interpret traffic signs reliably.
+| Model | Design |
+|---|---|
+| Simple CNN | two convolution + pooling stages, one dense layer |
+| Regularized CNN | three convolution stages (32, 64, 128 filters) with batch normalization, dropout before and between the dense layers, He initialization |
+| Transfer learning | pre-trained ResNet50 backbone, new dense head with dropout |
+| ResNet-inspired | 7×7 stem convolution, then residual blocks and global average pooling |
 
-### Objectives  
-The primary goal is to design a deep learning model for classifying road signs with high accuracy and generalization across diverse environments.
+The ResNet-inspired model is built from residual blocks: two 3×3 convolutions, and a shortcut that adds the
+block's input straight to its output (through a 1×1 convolution when the number of channels changes).
 
-## Key Features
+```
+input ──► conv 3×3 ─► BN ─► ReLU ─► conv 3×3 ─► BN ──► (+) ─► ReLU ──► output
+  │                                                     ▲
+  └──────────── shortcut (1×1 conv if needed) ──────────┘
+```
 
-- **Data Augmentation**: Enhanced dataset variability through rotation, flipping, zooming, and cropping techniques to boost generalization.
-- **Regularization Techniques**: Application of Dropout to mitigate overfitting, alongside Batch Normalization to improve training stability and efficiency.
-- **Optimized Model Development**: Implementation of both a CNN and a ResNet-inspired model with hyperparameter tuning to enhance accuracy and robustness.
-- **Adversarial Testing**: Model evaluation under adverse conditions, including noise, movement, and occlusion, to assess robustness.
+The shortcut gives gradients a direct path back through the network, so stacking blocks does not stall training.
+Global average pooling replaces the usual dense stack and keeps the parameter count low. The tuned version uses
+four residual blocks of 128 filters.
 
-## Dataset and Data Preprocessing
+## Results
 
-- **GTSRB Dataset**: A comprehensive set of images for road sign classification, containing 43 distinct classes with metadata on shape, color, and pictogram ID.
-[GTSRB - German Traffic Sign Recognition Benchmark](https://www.kaggle.com/datasets/meowmeowmeowmeowmeow/gtsrb-german-traffic-sign)
-- **Preprocessing Steps**: Image resizing, normalization, data splitting, augmentation, and one-hot encoding of labels to prepare data for robust model performance.
+Held-out test set (70 / 15 / 15 split).
 
-## Architecture and Methodology
+| Model | Accuracy | F1 | ROC-AUC |
+|---|---|---|---|
+| Simple CNN | 94.0 % | 93.9 % | 0.9988 |
+| **Regularized CNN** (dropout, batch norm) | **98.6 %** | **98.6 %** | **0.9999** |
+| Transfer learning | 84.2 % | 84.2 % | 0.9941 |
+| ResNet-inspired | 94.7 % | 94.6 % | 0.9996 |
 
-- **Training and Experimentation**: Layer-wise visualization of activations in CNNs to identify key features, address overfitting, and refine the model.
-- **Grad-CAM Analysis**: Utilizes Grad-CAM for visual interpretation, highlighting the most influential areas for each model prediction.
+After Optuna tuning: ResNet-inspired **99.4 %**, regularized CNN **98.2 %**
+(best parameters in [`src/output/params`](road-sign-classification/src/output/params)).
 
-## Conclusions
+### Robustness under degraded conditions
 
-- **Model Selection**: The "ResNet Inspired" model shows resilience in challenging conditions, while the "Regularized CNN" model suits resource-constrained environments.
-- **Workflow Importance**: A consistent workflow is essential for deep learning model training.
-- **Complexity vs. Performance**: Training quality is more impactful on performance than model complexity.
-- **Analysis Techniques**: Advanced analysis techniques, such as Grad-CAM, optimize model effectiveness for real-world application needs.
+Test images perturbed with Gaussian noise (σ = 25), random occlusion (up to 32×32 px, half the image), colour shift
+(±15 per channel) and motion blur (kernel 10).
 
+| Model | Before retraining | After retraining on perturbed data |
+|---|---|---|
+| ResNet-inspired | 94.4 % | **99.5 %** |
+| Regularized CNN | 92.2 % | **98.7 %** |
+
+## Takeaways
+
+- Before tuning, a small well-regularized CNN beat both a deeper residual network and transfer learning:
+  training quality mattered more than model size.
+- Once tuned and retrained on perturbed data, the ResNet-inspired model holds up best; the regularized CNN stays
+  within about a point with a much simpler architecture.
+- Remaining errors are telling: the regularized CNN mixes up speed limits (20 to 80), the ResNet-inspired model
+  confuses a few triangular warning signs (road narrows, children crossing).
+- Layer activations and Grad-CAM were used to check what each model actually looks at.
+
+### What the model looks at
+
+![Grad-CAM on test images, ResNet-inspired model](docs/gradcam.png)
+
+Top: test images, all correctly classified. Bottom: Grad-CAM on the last convolution layer of the ResNet-inspired
+model; blue marks the areas that weigh most in the prediction. On speed limits, the model reads the digits, not
+the red ring shared by every limit sign.
+
+## Contents
+
+- [`notebook_1`](road-sign-classification/src/ipynb/notebook_1_road-sign-classification-models.ipynb): data, the four
+  architectures, tuning, interpretation
+- [`notebook_2`](road-sign-classification/src/ipynb/notebook_2_adverse-conditions-tests.ipynb): degraded-conditions tests
+- [`src/output`](road-sign-classification/src/output): trained models and best hyperparameters
+
+Stack: TensorFlow / Keras, Optuna, OpenCV, Albumentations, scikit-learn.
